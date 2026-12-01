@@ -1789,6 +1789,39 @@ describe("upload progress", () => {
 });
 
 describe("revai", () => {
+  it.runIf(hasFfmpeg)("keeps adjacent speaker turns separate when diarization is requested", async () => {
+    server = await fakeServer((req, res) => {
+      if (req.method === "POST") return json(res, { id: "rev-turns", status: "transcribed" });
+      return json(res, {
+        monologues: [
+          { speaker: 0, elements: [{ type: "text", value: "Hello", ts: 0.1, end_ts: 0.4 }] },
+          { speaker: 1, elements: [{ type: "text", value: "Hi", ts: 0.4, end_ts: 0.7 }] },
+        ],
+      });
+    });
+    const input = await audioInput(1);
+    const config = { kind: "revai" as const, apiKey: KEY, baseUrl: server.url };
+
+    const labeled = await transcribe(input.wavPath, config, { diarize: true });
+    expect(labeled.segments).toEqual([
+      { startMs: 100, endMs: 400, text: "Hello", speaker: "0", words: [{ startMs: 100, endMs: 400, text: "Hello" }] },
+      { startMs: 400, endMs: 700, text: "Hi", speaker: "1", words: [{ startMs: 400, endMs: 700, text: "Hi" }] },
+    ]);
+
+    const unlabeled = await transcribe(input.wavPath, config);
+    expect(unlabeled.segments).toEqual([
+      {
+        startMs: 100,
+        endMs: 700,
+        text: "Hello Hi",
+        words: [
+          { startMs: 100, endMs: 400, text: "Hello" },
+          { startMs: 400, endMs: 700, text: "Hi" },
+        ],
+      },
+    ]);
+  });
+
   it.each([undefined, "es"])("submits multipart media (language %s), polls the job, and maps monologue elements to ms segments", async (language) => {
     let polls = 0;
     server = await fakeServer((req, res) => {
